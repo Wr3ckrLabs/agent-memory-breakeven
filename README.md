@@ -79,11 +79,25 @@ Costs below are per query, reconciled against the final valid answer sets (see a
 | Flat RAG | $0.06428 | $0 | 40.0% | 0 (always recovered) |
 | Mem0 | $0.00339 | $2.48 | 80.0% | 7.6, not recovered |
 
-Three charts sit in `results/`:
+Three charts sit in `results/`, embedded below.
 
-- `cost_quality_frontier.png`, per-query generation cost against accuracy. This is the chart that makes Mem0 look unambiguously best on LongMemEval-S, cheapest point on the plot and the highest accuracy.
-- `total_cost_quality_frontier.png`, the same comparison with construction cost properly amortised over the real reuse level each benchmark provides, matching the dissertation's Figure 3.4 definition exactly ("construction plus inference tokens at the reuse level each benchmark provides"). Mem0's point moves from the cheapest position on the chart to the most expensive, without its accuracy changing at all. Nothing about the system is different between these two images, only what got counted. That is the relocation thesis, visible in two pictures of the same data.
-- `break_even_bars.png`, break-even reuse against real workload reuse, directly comparable to the dissertation's Figure 3.2.
+### Cost-quality frontier, generation cost only
+
+![Cost-quality frontier, per-query generation cost against accuracy](results/cost_quality_frontier.png)
+
+Per-query generation cost against accuracy. This is the chart that makes Mem0 look unambiguously best on LongMemEval-S, cheapest point on the plot and the highest accuracy.
+
+### Cost-quality frontier, construction amortised at real reuse
+
+![Total cost-quality frontier, construction cost amortised over the real reuse level each benchmark provides](results/total_cost_quality_frontier.png)
+
+The same comparison with construction cost properly amortised over the real reuse level each benchmark provides, matching the dissertation's Figure 3.4 definition exactly ("construction plus inference tokens at the reuse level each benchmark provides"). Mem0's point moves from the cheapest position on the chart to the most expensive, without its accuracy changing at all. Nothing about the system is different between these two images, only what got counted. That is the relocation thesis, visible in two pictures of the same data.
+
+### Break-even reuse against real workload reuse
+
+![Break-even N_q* against the real reuse level each benchmark provides](results/break_even_bars.png)
+
+Directly comparable to the dissertation's Figure 3.2.
 
 A genuine, if small, dominance finding worth naming: on LoCoMo, Flat RAG is Pareto-dominated by Mem0, which beats it on both cost and accuracy simultaneously. And on LongMemEval-S, Full-Context and Flat RAG tie exactly on accuracy while Full-Context costs more than five times as much per query, the same shape as the dissertation's own "FullText dominated by Naive RAG" finding, different pairing, same pattern.
 
