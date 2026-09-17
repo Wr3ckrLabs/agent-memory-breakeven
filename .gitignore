@@ -5,3 +5,7 @@ __pycache__/
 chroma_db/
 data/locomo_raw/
 data/longmemeval/*.json
+results/processed_locomo.json
+results/processed_longmemeval.json
+results/chroma_db_mem0/
+.pytest_cache/
