@@ -59,12 +59,12 @@ def shared_store_ids(dataset, answer_files=None):
     return sorted(set.intersection(*store_sets)) if store_sets else []
 
 
-def avg_generation_cost(cost_rows, system, dataset, store_ids=None, counts_by_store=None):
-    """Per-store reconciled average generation cost over the shared store set."""
+def _reconciled_generation_rows(cost_rows, system, dataset, store_ids=None, counts_by_store=None):
+    """Return per-store reconciled generation cost-log rows over the shared store set."""
     counts = counts_by_store if counts_by_store is not None else answer_counts_by_store(system, dataset)
     target_stores = sorted(store_ids) if store_ids is not None else sorted(counts.keys())
 
-    matched_costs = []
+    matched = []
     for store_id in target_stores:
         n = counts.get(store_id, 0)
         if not n:
@@ -77,38 +77,51 @@ def avg_generation_cost(cost_rows, system, dataset, store_ids=None, counts_by_st
             and r["store_id"] == store_id
         ]
         subset.sort(key=lambda r: r["timestamp"])
-        matched_costs.extend(r["cost_usd"] for r in subset[-n:])
+        matched.extend(subset[-n:])
+    return matched
 
-    if not matched_costs:
+
+def _row_total_tokens(row):
+    return (
+        row.get("input_tokens", 0)
+        + row.get("output_tokens", 0)
+        + row.get("cache_creation_tokens", 0)
+        + row.get("cache_read_tokens", 0)
+    )
+
+
+def avg_generation_cost(cost_rows, system, dataset, store_ids=None, counts_by_store=None):
+    """Per-store reconciled average generation cost (USD) over the shared store set."""
+    matched = _reconciled_generation_rows(cost_rows, system, dataset, store_ids, counts_by_store)
+    if not matched:
         return None
-    return sum(matched_costs) / len(matched_costs)
+    return sum(r["cost_usd"] for r in matched) / len(matched)
 
 
-def per_store_construction_cost(cost_rows, system, dataset, store_ids=None, construction_log=None):
-    """Average construction cost per store over the shared store set.
+def avg_generation_tokens(cost_rows, system, dataset, store_ids=None, counts_by_store=None):
+    """Per-store reconciled average generation tokens (input + output) over the shared store set."""
+    matched = _reconciled_generation_rows(cost_rows, system, dataset, store_ids, counts_by_store)
+    if not matched:
+        return None
+    return sum(_row_total_tokens(r) for r in matched) / len(matched)
 
-    Full-Context has no construction step ($0). Flat RAG uses local embeddings ($0).
-    Mem0 reconciles per store against the finalized session count in
-    mem0_construction_log.jsonl so failed/retried attempts are excluded.
-    """
+
+def _reconciled_construction_by_store(cost_rows, system, dataset, store_ids=None, construction_log=None):
+    """Return {store_id: [reconciled cost rows]} for construction phase."""
     if system == "full_context":
-        return 0.0
+        return {}
 
     if system == "flat_rag":
-        subset = [
-            r for r in cost_rows
-            if r["system"] == system
-            and r["dataset"] == dataset
-            and r["phase"] == "construction"
-            and (store_ids is None or r["store_id"] in store_ids)
-        ]
-        if not subset:
-            return 0.0
         by_store = {}
-        for r in subset:
-            by_store.setdefault(r["store_id"], 0.0)
-            by_store[r["store_id"]] += r["cost_usd"]
-        return sum(by_store.values()) / len(by_store)
+        for r in cost_rows:
+            if (
+                r["system"] == system
+                and r["dataset"] == dataset
+                and r["phase"] == "construction"
+                and (store_ids is None or r["store_id"] in store_ids)
+            ):
+                by_store.setdefault(r["store_id"], []).append(r)
+        return by_store
 
     log_rows = construction_log if construction_log is not None else load_jsonl(MEM0_CONSTRUCTION_LOG)
     final_session_counts = Counter(
@@ -116,7 +129,7 @@ def per_store_construction_cost(cost_rows, system, dataset, store_ids=None, cons
         if r["dataset"] == dataset and (store_ids is None or r["store_id"] in store_ids)
     )
 
-    store_totals = []
+    by_store = {}
     for store_id, k in sorted(final_session_counts.items()):
         subset = [
             r for r in cost_rows
@@ -126,9 +139,26 @@ def per_store_construction_cost(cost_rows, system, dataset, store_ids=None, cons
             and r["store_id"] == store_id
         ]
         subset.sort(key=lambda r: r["timestamp"])
-        store_totals.append(sum(r["cost_usd"] for r in subset[-k:]))
+        by_store[store_id] = subset[-k:]
+    return by_store
 
-    return sum(store_totals) / len(store_totals) if store_totals else 0.0
+
+def per_store_construction_cost(cost_rows, system, dataset, store_ids=None, construction_log=None):
+    """Average construction cost (USD) per store over the shared store set."""
+    by_store = _reconciled_construction_by_store(cost_rows, system, dataset, store_ids, construction_log)
+    if not by_store:
+        return 0.0
+    store_totals = [sum(r["cost_usd"] for r in rows) for rows in by_store.values()]
+    return sum(store_totals) / len(store_totals)
+
+
+def per_store_construction_tokens(cost_rows, system, dataset, store_ids=None, construction_log=None):
+    """Average construction tokens (input + output) per store over the shared store set."""
+    by_store = _reconciled_construction_by_store(cost_rows, system, dataset, store_ids, construction_log)
+    if not by_store:
+        return 0.0
+    store_totals = [sum(_row_total_tokens(r) for r in rows) for rows in by_store.values()]
+    return sum(store_totals) / len(store_totals)
 
 
 def break_even(c_B, c_F, c_S):
@@ -154,41 +184,43 @@ def accuracy(judgments, system, dataset, store_ids=None):
 
 
 def print_analysis(cost_rows, judgments):
-    print("=" * 70)
-    print("BREAK-EVEN ANALYSIS (per-store reconciled over shared store sets)")
-    print("=" * 70)
+    print("=" * 72)
+    print("BREAK-EVEN ANALYSIS (USD & Tokens, per-store reconciled on shared stores)")
+    print("=" * 72)
 
     for dataset, real_reuse_label, real_reuse in [
         ("locomo", "avg questions/conversation (real)", LOCOMO_AVG_REAL_REUSE),
         ("longmemeval_s", "questions/history (real)", LONGMEMEVAL_REAL_QUESTIONS),
     ]:
         stores = shared_store_ids(dataset)
-        print(f"\n--- {dataset} (n={len(stores)} shared stores) ---")
-        c_F = avg_generation_cost(cost_rows, "full_context", dataset, store_ids=stores)
-        print(f"Full-Context per-query cost (c_F): ${c_F:.5f}")
+        print(f"\n--- {dataset} (n={len(stores)} shared stores, {real_reuse_label}={real_reuse:.1f}) ---")
 
-        for system in ["flat_rag", "mem0"]:
-            c_S = avg_generation_cost(cost_rows, system, dataset, store_ids=stores)
-            c_B = per_store_construction_cost(cost_rows, system, dataset, store_ids=stores)
-            r, n_q_star = break_even(c_B, c_F, c_S)
-            acc = accuracy(judgments, system, dataset, store_ids=stores)
-            acc_fc = accuracy(judgments, "full_context", dataset, store_ids=stores)
+        usd_q = {s: avg_generation_cost(cost_rows, s, dataset, store_ids=stores) for s in ("full_context", "flat_rag", "mem0")}
+        tok_q = {s: avg_generation_tokens(cost_rows, s, dataset, store_ids=stores) for s in ("full_context", "flat_rag", "mem0")}
+        usd_b = {s: per_store_construction_cost(cost_rows, s, dataset, store_ids=stores) for s in ("full_context", "flat_rag", "mem0")}
+        tok_b = {s: per_store_construction_tokens(cost_rows, s, dataset, store_ids=stores) for s in ("full_context", "flat_rag", "mem0")}
+        accs = {s: accuracy(judgments, s, dataset, store_ids=stores) for s in ("full_context", "flat_rag", "mem0")}
 
-            print(f"\n  {system}:")
-            print(f"    construction cost per store (c_B): ${c_B:.5f}")
-            print(f"    per-query cost (c_S): ${c_S:.5f}")
-            if r is not None:
-                print(f"    r (fractional cost reduction vs Full-Context): {r*100:.1f}%")
-            if n_q_star is not None:
-                print(f"    break-even N_q*: {n_q_star:.1f} questions per store")
-                print(f"    real workload reuse ({real_reuse_label}): {real_reuse:.1f}")
-                verdict = "RECOVERED" if real_reuse >= n_q_star else "NOT recovered"
-                print(f"    -> construction cost {verdict} at this workload's real reuse level")
-            else:
-                print(f"    break-even: NO FINITE BREAK-EVEN (c_S >= c_F, structure never pays off here)")
-            print(f"    accuracy: {acc:.1f}% (vs Full-Context {acc_fc:.1f}%)")
+        for s in ("full_context", "flat_rag", "mem0"):
+            print(
+                f"  {s:13s} | build=${usd_b[s]:.2f} ({tok_b[s]/1000:6.1f}k tok) "
+                f"| query=${usd_q[s]:.5f} ({tok_q[s]/1000:5.1f}k tok) | acc={accs[s]:.1f}%"
+            )
 
-    print("\n" + "=" * 70)
+        print("\n  Mem0 break-even N_q* by baseline comparator:")
+        for base_label, base_key in [("vs Full-Context", "full_context"), ("vs Flat RAG", "flat_rag")]:
+            r_usd, n_usd = break_even(usd_b["mem0"], usd_q[base_key], usd_q["mem0"])
+            r_tok, n_tok = break_even(tok_b["mem0"], tok_q[base_key], tok_q["mem0"])
+            verdict_usd = "RECOVERED" if (n_usd is not None and real_reuse >= n_usd) else "NOT recovered"
+            verdict_tok = "RECOVERED" if (n_tok is not None and real_reuse >= n_tok) else "NOT recovered"
+            n_usd_str = f"{n_usd:5.1f} Qs" if n_usd is not None else "no break-even"
+            n_tok_str = f"{n_tok:5.1f} Qs" if n_tok is not None else "no break-even"
+            print(
+                f"    {base_label:16s} | USD: N_q*={n_usd_str} (r={r_usd*100:4.1f}%, {verdict_usd}) "
+                f"| Tokens: N_q*={n_tok_str} (r={r_tok*100:4.1f}%, {verdict_tok})"
+            )
+
+    print("\n" + "=" * 72)
 
 
 def plot_cost_quality_frontier(cost_rows, judgments):
@@ -256,23 +288,25 @@ def plot_break_even_bars(cost_rows):
 
     for ax, (dataset, real_reuse) in zip(axes, dataset_reuse):
         stores = shared_store_ids(dataset)
-        c_F = avg_generation_cost(cost_rows, "full_context", dataset, store_ids=stores)
+        c_B = per_store_construction_cost(cost_rows, "mem0", dataset, store_ids=stores)
+        c_S = avg_generation_cost(cost_rows, "mem0", dataset, store_ids=stores)
         labels, values = [], []
-        for system in ["flat_rag", "mem0"]:
-            c_S = avg_generation_cost(cost_rows, system, dataset, store_ids=stores)
-            c_B = per_store_construction_cost(cost_rows, system, dataset, store_ids=stores)
-            _, n_q_star = break_even(c_B, c_F, c_S)
+        for label, base_key in [("Mem0 vs\nFull-Context", "full_context"), ("Mem0 vs\nFlat RAG", "flat_rag")]:
+            c_base = avg_generation_cost(cost_rows, base_key, dataset, store_ids=stores)
+            _, n_q_star = break_even(c_B, c_base, c_S)
             values.append(n_q_star if n_q_star is not None else 0)
-            labels.append(system + ("" if n_q_star is not None else "\n(no break-even)"))
+            labels.append(label + ("" if n_q_star is not None else "\n(no break-even)"))
 
-        ax.bar(labels, values, color=["tab:blue", "tab:green"])
-        ax.axhline(real_reuse, color="black", linestyle="--", label=f"real reuse ({real_reuse:.0f})")
-        ax.set_ylabel("Break-even N_q* (questions per store)")
+        bars = ax.bar(labels, values, color=["tab:green", "tab:orange"])
+        for bar, val in zip(bars, values):
+            ax.text(bar.get_x() + bar.get_width() / 2, val + 1.0, f"{val:.1f} Qs", ha="center", va="bottom", fontsize=9)
+        ax.axhline(real_reuse, color="black", linestyle="--", label=f"real reuse ({real_reuse:.0f} Qs)")
+        ax.set_ylabel("Break-even N_q* (questions per store, USD)")
         ax.set_title(f"{dataset} (n={len(stores)} stores)")
         ax.legend()
         ax.grid(alpha=0.3, axis="y")
 
-    fig.suptitle("Break-even reuse vs real workload reuse")
+    fig.suptitle("Mem0 break-even reuse: vs Full-Context and vs Flat RAG")
     fig.tight_layout()
     out_path = RESULTS_DIR / "break_even_bars.png"
     fig.savefig(out_path, dpi=150)
