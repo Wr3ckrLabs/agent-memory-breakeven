@@ -43,3 +43,20 @@ def test_recommend_strategy_flips_with_reuse_and_caching():
     # 129 questions on LoCoMo with 97% prefix cache: cached Full-Context beats Mem0!
     _, totals_cached = sim.recommend_strategy(cost_rows, "locomo", questions=129, cache_hit_rate=0.97)
     assert totals_cached["full_context_cached"] < totals_cached["mem0"]
+
+
+def test_multi_provider_pricing_presets():
+    """All provider presets run cleanly and show monotonic break-even increase with caching."""
+    cost_rows = abe.load_jsonl(abe.RESULTS_DIR / "cost_log.jsonl")
+    for provider in ("anthropic", "google", "openai_gpt4o", "openai_modern"):
+        rows = sim.simulate_dataset(cost_rows, "locomo", cache_rates=(0.0, 0.50, 0.95), provider=provider)
+        nqs = [r["break_even_nq"] for r in rows]
+        assert all(n is not None and n > 0 for n in nqs)
+        assert nqs[0] < nqs[1] < nqs[2]
+
+    # At 95% cache hit, providers with 90%-95% cache discounts flip LoCoMo (129 Qs) to Full-Context
+    for provider in ("anthropic", "google", "openai_modern"):
+        winner, totals = sim.recommend_strategy(cost_rows, "locomo", questions=129, cache_hit_rate=0.95, provider=provider)
+        assert totals["full_context_cached"] < totals["mem0"]
+        assert winner == "full_context_cached"
+

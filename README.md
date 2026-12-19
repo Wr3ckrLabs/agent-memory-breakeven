@@ -1,124 +1,136 @@
 # Agent Memory Break-Even
 
-When is it actually worth paying up front to build structured AI memory—and when are you just burning money?
+An empirical cost-and-accuracy study of a single engineering question: **under what workload does paying up front to build structured agent memory actually save money over simpler baselines?**
 
-This repo answers that question using **904 real logged API calls** across three memory setups (`Full-Context`, `Flat RAG`, and `Mem0`), two public benchmarks (`LoCoMo` and `LongMemEval-S`), and an offline **2026 Prefix Cache simulator** that anyone can run locally for **\$0**.
+This repo is the maintenance-plane experiment from my MSc dissertation (*Memory Architectures in AI Agent Systems*, Warwick Business School), refactored so every table, chart, and test runs locally for **\$0 API cost** on the 904 real API calls already recorded in `results/`.
 
 ---
 
 ## The Idea in Plain English
 
-Imagine someone hands you a **500-page textbook** and wants to ask you questions about it. You have three ways to handle it:
+Suppose someone hands you a **500-page textbook** and wants to ask questions about it. You have three options:
 
-1. **Read the whole book every time (`Full-Context`)** — Zero prep work up front. Every question re-reads all 500 pages. Cheap for **1 question**, expensive for **100 questions**.
-2. **Basic search (`Flat RAG`)** — Run a free local vector search on your laptop to grab the 8 most relevant pages per question. \$0 prep, cheap per question, but search can miss context.
-3. **Build study notes and flashcards first (`Mem0` / Structured Memory)** — Before anyone asks a single question, pay an LLM to read the history and extract organized memories (\$1.02–\$2.48 up front). After that, each question is dirt cheap (~\$0.003).
+1. **Read the whole book every time (`Full-Context`)** — No prep work up front. Every question sends the full history to the model. Cheap if you ask **1 question**; expensive if you ask **100 questions**.
+2. **Basic local search (`Flat RAG`)** — Embed each session locally on your laptop (\$0 build cost) and send only the top 8 matching sessions per question. Cheaper per question, but retrieval can miss relevant context.
+3. **Build structured notes first (`Mem0`)** — Before answering anything, pay an LLM to read every session and extract organized memories (\$1.02–\$2.48 per store up front). Every question after that uses a small prompt (~\$0.003).
 
-The **break-even point** ($N_q^*$) is simply:
+The **break-even point** ($N_q^*$) is the number of questions a store must serve before the lower per-question cost pays back the up-front build cost:
 
-$$N_q^* = \frac{\text{Up-front build cost}}{\text{Per-question savings vs. baseline}}$$
+$$N_q^* = \frac{c_B}{c_F - c_S}$$
 
-How many questions do you need to ask before the flashcards pay for themselves?
-
----
-
-## Four Questions This Repo Tests
-
-1. **Does memory ROI flip based on how often you query it?**
-   Compare a high-reuse conversation (`LoCoMo`: 129 questions per store) against a one-off lookup (`LongMemEval-S`: 1 question per store) using the exact same `Mem0` setup.
-2. **Does `Mem0` beat cheap local `Flat RAG`, or only `Full-Context`?**
-   Measure break-even against *both* baselines, not just the most expensive one.
-3. **Do Tokens and Dollars tell the same story?**
-   Compare token-based break-even against USD break-even, where write-time output tokens cost 5x more than read-time input tokens.
-4. **Does 2026 Prefix Caching change the answer?**
-   Replay the real logged token counts at 0%, 50%, 90%, 95%, and 97% Prefix Cache hit rates to see what happens when "re-reading the whole book" gets a 90% cache discount.
+where $c_B$ is the up-front construction cost per store, $c_F$ is the baseline per-question cost, and $c_S$ is the structured-memory per-question cost.
 
 ---
 
-## Results (Per-Store Reconciled on Shared Stores)
+## What This Repo Tests
 
-All runs used one fixed model backbone (`claude-sonnet-5`, \$2/MTok input, \$10/MTok output, \$0.20/MTok cache read) and the same local embedder (`multi-qa-MiniLM-L6-cos-v1`) for both `Flat RAG` and `Mem0`. Cost and accuracy are measured over the exact same shared stores (`n=3` LoCoMo conversations, `n=5` LongMemEval-S histories).
+1. **Workload sensitivity:** Does the same `Mem0` setup pay off on a high-reuse workload (`LoCoMo`, 129 questions/store) and fail to pay off on a single-question workload (`LongMemEval-S`, 1 question/store)?
+2. **Baseline sensitivity:** How much harder is it for `Mem0` to beat cheap local `Flat RAG` than to beat `Full-Context`?
+3. **Tokens vs. USD:** Does counting raw tokens understate break-even when write-time output tokens cost 5x more than read-time input tokens?
+4. **Prefix caching across providers:** When repeated prefixes are discounted 50%–95% (Anthropic, Google Gemini, OpenAI), does cached `Full-Context` overtake `Mem0`?
 
-### 1. LoCoMo — High Reuse (129 questions per store)
+---
 
-| System | Build Cost / Store | Query Cost / Question | Accuracy |
-|---|---:|---:|---:|
-| Full-Context | \$0.00 (0.0k tok) | \$0.04882 (24.1k tok) | **76.7%** |
-| Flat RAG | \$0.00 (0.0k tok) | \$0.01682 (8.2k tok) | 56.7% |
-| Mem0 | \$1.02 (378.7k tok) | \$0.00245 (1.0k tok) | 65.0% |
+## Empirical Results (Reconciled on Shared Stores)
 
-- **Mem0 vs. Full-Context (uncached):** breaks even at **22.0 questions** (USD) / **16.4 questions** (tokens) -> **recovered** at 129 questions.
-- **Mem0 vs. Flat RAG:** breaks even at **71.1 questions** (USD) / **53.0 questions** (tokens) -> **recovered** at 129 questions, though more than 3x harder than beating Full-Context.
+All live runs used one fixed model (`claude-sonnet-5`: \$2/MTok input, \$10/MTok output) and one shared local embedder (`multi-qa-MiniLM-L6-cos-v1`) for both `Flat RAG` and `Mem0`. Every metric is reconciled **per store** over the exact intersection of stores run by all three systems (`n=3` LoCoMo conversations, `n=5` LongMemEval-S histories).
 
-### 2. LongMemEval-S — Low Reuse (1 question per store)
+To check self-grading bias (since Claude Sonnet 5 both generated and initially graded answers), all 195 answers were shuffled, anonymized (system labels and prior scores stripped), and re-graded offline by an independent cross-family judge (**Gemini 4 Neon**). The two judges agreed on **182 / 195 items (93.3%, Cohen's $\kappa = 0.853$)**, and every system ranking held under both judges.
 
-| System | Build Cost / Store | Query Cost / Question | Accuracy |
-|---|---:|---:|---:|
-| Full-Context | \$0.00 (0.0k tok) | \$0.31994 (159.3k tok) | 40.0% |
-| Flat RAG | \$0.00 (0.0k tok) | \$0.06281 (31.2k tok) | 40.0% |
-| Mem0 | \$2.48 (909.6k tok) | \$0.00339 (1.5k tok) | **80.0%** |
+### 1. LoCoMo — High Reuse (129 questions/store, 60 graded Qs per system)
 
-- **Mem0 vs. Full-Context (uncached):** breaks even at **7.8 questions** (USD) / **5.8 questions** (tokens) -> **not recovered** at 1 question.
-- **Mem0 vs. Flat RAG:** breaks even at **41.7 questions** (USD) / **30.6 questions** (tokens) -> **not recovered** at 1 question.
+| System | Build Cost / Store | Query Cost / Question | Accuracy (Claude) | Accuracy (Blind Gemini) |
+|---|---:|---:|---:|---:|
+| Full-Context | \$0.00 (0.0k tok) | \$0.04882 (24.1k tok) | 76.7% (46/60) | 80.0% (48/60) |
+| Flat RAG | \$0.00 (0.0k tok) | \$0.01682 (8.2k tok) | 56.7% (34/60) | 55.0% (33/60) |
+| Mem0 | \$1.02 (378.7k tok) | \$0.00245 (1.0k tok) | 65.0% (39/60) | 66.7% (40/60) |
 
-Notice the **USD vs. Token gap**: USD break-even is ~35% higher than token break-even on both datasets because Mem0's construction writes expensive output tokens (\$10/MTok), while Full-Context is almost entirely cheaper input tokens (\$2/MTok).
+- **Mem0 vs. Full-Context (uncached):** $N_q^* = \mathbf{22.0}$ questions (USD) / **16.4** (tokens) — recovered at 129 questions.
+- **Mem0 vs. Flat RAG:** $N_q^* = \mathbf{71.1}$ questions (USD) / **53.0** (tokens) — still recovered at 129 questions, though only by a 1.8x margin rather than 5.9x.
+
+### 2. LongMemEval-S — Low Reuse (1 question/store, 5 graded Qs per system)
+
+| System | Build Cost / Store | Query Cost / Question | Accuracy (Claude) | Accuracy (Blind Gemini) |
+|---|---:|---:|---:|---:|
+| Full-Context | \$0.00 (0.0k tok) | \$0.31994 (159.3k tok) | 40.0% (2/5) | 40.0% (2/5) |
+| Flat RAG | \$0.00 (0.0k tok) | \$0.06281 (31.2k tok) | 40.0% (2/5) | 20.0% (1/5) |
+| Mem0 | \$2.48 (909.6k tok) | \$0.00339 (1.5k tok) | 80.0% (4/5) | 80.0% (4/5) |
+
+- **Mem0 vs. Full-Context (uncached):** $N_q^* = \mathbf{7.8}$ questions (USD) / **5.8** (tokens) — **not recovered** at 1 question.
+- **Mem0 vs. Flat RAG:** $N_q^* = \mathbf{41.7}$ questions (USD) / **30.6** (tokens) — **not recovered** at 1 question.
+
+**Why USD break-even is ~35% higher than token break-even:** Mem0's construction step generates large volumes of output tokens (priced at 5x input tokens), whereas Full-Context is almost entirely input tokens. Token-only benchmarks systematically understate construction cost in real dollars.
 
 ![Mem0 break-even reuse vs Full-Context and vs Flat RAG](results/break_even_bars.png)
-*Mem0's break-even point against both baselines compared to each benchmark's real reuse level (dashed line).*
+*Mem0 break-even reuse ($N_q^*$) against both baselines compared to each benchmark's real reuse (dashed line).*
 
 ![Total cost-quality frontier at real reuse](results/total_cost_quality_frontier.png)
-*Total cost per query (build cost amortised over real reuse + query cost) vs. accuracy. On LongMemEval-S, amortising the \$2.48 build cost over 1 question pushes Mem0 from cheapest to most expensive.*
+*Total cost per query (amortised build cost + query cost) vs. accuracy. On LongMemEval-S (1 Q/store), amortising the \$2.48 build cost moves Mem0 from cheapest to most expensive.*
 
 ---
 
-### 3. The 2026 Twist: Prefix Caching Flips Even LoCoMo
+## Prefix Caching Can Flip the Verdict
 
-In 2026, providers cache the unchanged beginning ("prefix") of a conversation between turns and bill cached reads at ~90% off (\$0.20/MTok instead of \$2.00/MTok). Replaying the exact logged LoCoMo token counts under Prefix Caching:
+The live runs above did not enable prompt caching (0% cache hit). When prefix caching is enabled, repeated context tokens are billed at 50%–95% off depending on the provider. Replaying the exact measured LoCoMo input/output token counts under Anthropic Claude Sonnet 5 pricing (\$2.00 input, \$2.50 Turn-1 cache write, \$0.20 cache read):
 
-| Full-Context Prefix Cache Hit | Full-Context \$/q | Mem0 \$/q | Mem0 Break-Even $N_q^*$ | Verdict at 129 Qs |
+| Full-Context Cache Hit | Full-Context \$/q | Mem0 \$/q | Mem0 $N_q^*$ | Status at 129 Qs |
 |---:|---:|---:|---:|---|
-| 0% (uncached) | \$0.04882 | \$0.00245 | 22.0 Qs | Recovered |
+| 0% (measured) | \$0.04882 | \$0.00245 | 22.0 Qs | Recovered |
 | 50% | \$0.02715 | \$0.00245 | 41.4 Qs | Recovered |
-| 90% | \$0.00981 | \$0.00245 | 138.8 Qs | **Not recovered** |
-| 95% | \$0.00764 | \$0.00245 | 196.7 Qs | **Not recovered** |
-| 97% | \$0.00677 | \$0.00245 | 236.1 Qs | **Not recovered** |
+| 90% | \$0.00981 | \$0.00245 | 138.8 Qs | Borderline (+8%) |
+| 95% | \$0.00764 | \$0.00245 | 196.7 Qs | Not recovered |
+| 97% | \$0.00677 | \$0.00245 | 236.1 Qs | Not recovered |
 
-At **97% Prefix Cache** over 129 LoCoMo questions, **Cached Full-Context costs \$0.93 total** (76.7% accuracy) vs. **Mem0's \$1.34** (65.0% accuracy) and **Flat RAG's \$2.17** (56.7% accuracy). With modern prefix caching, Full-Context beats Mem0 on **both cost and accuracy** even on the high-reuse workload.
+At 97% cache hit over 129 LoCoMo questions, cached Full-Context totals **\$0.93** (128 cached turns at \$0.00677 = \$0.87, plus \$0.06 for the Turn-1 cache write) versus **\$1.34** for Mem0—while also scoring higher accuracy (76.7%–80.0% vs. 65.0%–66.7%). At 90% (`138.8` vs. `129`), the 8% margin is too narrow to call cleanly at `n=3`; the clear flip occurs at 95%–97%.
 
-![Prefix cache sensitivity chart](results/prefix_cache_sensitivity.png)
-*As Prefix Cache hit rate rises, Full-Context gets up to 10x cheaper per query and Mem0's break-even point shoots past LoCoMo's 129-question workload.*
+### Multi-Provider Comparison (LoCoMo, 129 Qs, 95% Prefix Cache)
+
+Re-pricing the same measured input/output token counts under published rates for Anthropic, Google Gemini, and OpenAI shows the flip is driven by modern 90%–95% cache discounts rather than a single vendor's pricing:
+
+| Provider Preset | Cache Discount | 0% $N_q^*$ | 95% $N_q^*$ | Cached FC Total | Mem0 Total | Cheapest |
+|---|---:|---:|---:|---:|---:|---|
+| Anthropic Claude Sonnet 5 | 90% (1.25x write) | 22.0 Qs | 196.7 Qs | \$1.04 | \$1.34 | Full-Context (cached) |
+| Google Gemini 4 Neon | 95% (no write fee) | 22.0 Qs | 351.5 Qs | \$1.10 | \$2.01 | Full-Context (cached) |
+| OpenAI GPT-5/6 Sol-class | 95% (1.25x write) | 22.0 Qs | 351.5 Qs | \$0.75 | \$1.34 | Full-Context (cached) |
+| OpenAI GPT-4o (legacy) | 50% (no write fee) | 20.6 Qs | 40.7 Qs | \$4.19 | \$1.57 | Mem0 |
+
+**Important caveat on cache TTL:** Prefix caches expire after a short idle window (typically 5–30 minutes unless refreshed or paid at higher extended-TTL rates). High hit rates therefore assume questions arrive in dense bursts within an active session; sparse queries spaced across days fall back toward the uncached 0% baseline.
+
+![Prefix cache sensitivity across providers](results/prefix_cache_sensitivity.png)
+*Mem0 break-even $N_q^*$ as Full-Context prefix cache hit rate increases, across Anthropic, Google, and OpenAI published pricing.*
 
 ---
 
-## Replicate Everything Offline (\$0 API Cost)
+## Replicate Offline (\$0 API Cost)
 
-All 904 measured API calls, answers, and accuracy judgments are committed in `results/`. You do **not** need an API key to verify the numbers, regenerate every chart, or run your own what-if simulations:
+All 904 measured API calls, answers, and both judgment sets (`judgments.jsonl` and `judgments_gemini.jsonl`) are committed in `results/`. No API key is required to run tests, regenerate charts, or simulate custom workloads:
 
 ```bash
 python3 -m venv venv
 source venv/bin/activate
 pip install -r requirements.txt
 
-# 1. Run all unit + regression tests offline
+# 1. Run all 14 offline unit and regression tests
 pytest -v
 
-# 2. Reproduce the break-even tables and charts
+# 2. Print reconciled USD/token break-even tables, cross-judge agreement, and regenerate charts
 python3 scripts/analyze_break_even.py
 
-# 3. Run the 2026 Prefix Cache sensitivity sweep + a custom what-if query
-python3 scripts/simulate_breakeven.py --dataset locomo --questions 129 --cache-hit 0.97
+# 3. Compare Anthropic, Google, and OpenAI prefix-cache sensitivity (or test a custom workload)
+python3 scripts/simulate_breakeven.py --provider all --cache-hit 0.95
+python3 scripts/simulate_breakeven.py --provider google --dataset locomo --questions 129 --cache-hit 0.95
 ```
 
-*(If you ever want to re-run the paid live API experiments from scratch, install `requirements-live.txt`, set `ANTHROPIC_API_KEY` in `.env`, and run `scripts/load_data.py` -> `run_*.py` -> `judge_answers.py`. The original live run cost \$33.84 total.)*
+*(Optional live re-run: install `requirements-live.txt`, set `ANTHROPIC_API_KEY` in `.env`, and run `load_data.py` -> `run_*.py` -> `judge_answers.py`. The original live run cost \$33.84 total.)*
 
 ---
 
-## Honest Limitations
+## Limitations
 
-- **Small sample size:** `n=3` LoCoMo conversations and `n=5` LongMemEval-S stores for Mem0 (capped by budget because Mem0 makes one paid extraction call per session, ~45–53 sessions per LongMemEval-S store). Treat this as concrete directional evidence, not a statistically powered benchmark.
-- **Retrieval-depth asymmetry:** `Flat RAG` retrieved 8 sessions per query, while the installed version of `mem0ai` ignored `limit=8` and returned ~20 memories per query. Mem0's accuracy edge over Flat RAG is partially confounded by this.
-- **Self-grading judge:** `claude-sonnet-5` both generated and graded answers (standard LLM-as-a-judge self-grading bias).
-- **Prefix cache numbers are simulated from real tokens:** The 0% baseline is directly measured; the 50%–97% prefix cache curves replay those exact measured input/output token counts under Anthropic's published cache-write and cache-read rates.
+- **Small sample size:** `n=3` LoCoMo conversations and `n=5` LongMemEval-S stores for Mem0 (Full-Context and Flat RAG ran 25 LongMemEval-S stores, restricted here to the shared 5 for fairness). LongMemEval-S accuracy is 5 questions total (`4/5` vs. `2/5`), so results are directional rather than statistically powered.
+- **Mem0 retrieval-depth bug in saved runs:** `run_mem0.py` passed `limit=8` to match Flat RAG's `TOP_K=8`, but the installed `mem0ai` version ignored `limit` and returned ~20 memories per query during the original live run. `run_mem0.py` now enforces `hits_list[:TOP_K]` defensively for future runs, while the committed September answers reflect the ~20-memory retrieval.
+- **Residual construction truncations:** 9 of 305 Mem0 construction sessions hit `max_tokens` (even after raising the ceiling to 8,000) and yielded zero extracted memories; accepted as a documented residual.
+- **Simulated caching:** The 0% baseline is directly measured; the 50%–97% curves replay those exact measured token counts under published provider rates rather than live cached API calls.
 
 ---
 
@@ -127,9 +139,9 @@ python3 scripts/simulate_breakeven.py --dataset locomo --questions 129 --cache-h
 ```
 agent-memory-breakeven/
   scripts/
-    config.py                model names, pricing, paths (offline-safe; API key checked only on live runs)
-    analyze_break_even.py    per-store reconciled USD + token break-even analysis and charts ($0)
-    simulate_breakeven.py    2026 Prefix Cache sensitivity & custom what-if CLI ($0)
+    config.py                model names, pricing, paths (offline-safe; key checked on live runs only)
+    analyze_break_even.py    per-store reconciled USD/token break-even, cross-judge stats, and charts ($0)
+    simulate_breakeven.py    multi-provider Prefix Cache sensitivity & what-if CLI ($0)
     cost_logger.py           append-only token/cost/latency logger
     load_data.py             parses LoCoMo and LongMemEval-S into a shared format
     run_full_context.py      Full-Context live runner (paid)
@@ -137,10 +149,10 @@ agent-memory-breakeven/
     run_mem0.py              Mem0 construct/query runner with SDK-level cost instrumentation (paid)
     judge_answers.py         LLM-as-a-judge accuracy scorer (paid)
   tests/
-    test_cost_logger.py      cost formula unit tests
-    test_analyze_break_even.py  offline import, break-even math, per-store reconciliation tests
-    test_simulate_breakeven.py  prefix cache sensitivity and strategy-flip tests
-  results/                   committed logs (cost_log.jsonl, answers, judgments) and charts
+    test_cost_logger.py
+    test_analyze_break_even.py
+    test_simulate_breakeven.py
+  results/                   committed logs, answers, Claude & blind Gemini judgments, and charts
   requirements.txt           lightweight offline analysis + test deps
   requirements-live.txt      optional live-run deps
 ```
