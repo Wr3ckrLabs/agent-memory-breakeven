@@ -14,7 +14,7 @@ import random
 
 from anthropic import Anthropic
 
-from config import MODEL, RESULTS_DIR, THINKING_CONFIG
+from config import MODEL, RESULTS_DIR, THINKING_CONFIG, require_anthropic_api_key
 from cost_logger import Timer, log_call
 
 random.seed(42)
@@ -27,7 +27,7 @@ SYSTEM_PROMPT = (
     "than guessing. Keep your answer short and direct."
 )
 
-client = Anthropic()
+client = Anthropic(api_key=require_anthropic_api_key())
 
 ANSWERS_PATH = RESULTS_DIR / "answers_full_context.jsonl"
 

@@ -1,0 +1,4 @@
+# Lightweight dependencies for 100% offline analysis and tests ($0 API cost)
+matplotlib>=3.8
+pytest>=8.0
+python-dotenv>=1.0

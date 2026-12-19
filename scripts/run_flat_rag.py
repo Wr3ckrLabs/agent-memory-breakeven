@@ -18,7 +18,7 @@ import numpy as np
 from anthropic import Anthropic
 from sentence_transformers import SentenceTransformer
 
-from config import MODEL, EMBED_MODEL, RESULTS_DIR, THINKING_CONFIG
+from config import MODEL, EMBED_MODEL, RESULTS_DIR, THINKING_CONFIG, require_anthropic_api_key
 from cost_logger import Timer, log_call
 
 random.seed(42)
@@ -32,7 +32,7 @@ SYSTEM_PROMPT = (
     "Keep your answer short and direct."
 )
 
-client = Anthropic()
+client = Anthropic(api_key=require_anthropic_api_key())
 embedder = SentenceTransformer(EMBED_MODEL)  # downloads once, cached locally after
 
 ANSWERS_PATH = RESULTS_DIR / "answers_flat_rag.jsonl"
