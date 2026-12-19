@@ -242,36 +242,43 @@ def print_provider_comparison(cost_rows, dataset="locomo", cache_hit=0.95):
 
 
 def plot_cache_sensitivity(cost_rows, cache_rates=DEFAULT_CACHE_RATES):
-    fig, axes = plt.subplots(1, 2, figsize=(12, 5))
+    fig, axes = plt.subplots(1, 2, figsize=(12.5, 5.2))
     datasets = [("locomo", LOCOMO_AVG_REAL_REUSE), ("longmemeval_s", LONGMEMEVAL_REAL_QUESTIONS)]
     styles = [
-        ("anthropic", "Anthropic Claude Sonnet 5 (90% off)", "tab:blue", "o"),
-        ("google", "Google Gemini 4 Neon (95% off)", "tab:green", "s"),
-        ("openai_modern", "OpenAI 95%-discount tier (95% off)", "tab:purple", "^"),
-        ("openai_gpt4o", "OpenAI GPT-4o (50% off)", "tab:orange", "d"),
+        ("anthropic", "Anthropic Claude Sonnet 5 (90% off)", "tab:blue", "o", "-", 2.0),
+        ("google", "Google Gemini 4 Neon (95% off)", "tab:green", "s", "-", 2.8),
+        ("openai_modern", "OpenAI 95%-discount tier (95% off)", "tab:purple", "^", "--", 2.0),
+        ("openai_gpt4o", "OpenAI GPT-4o (50% off)", "tab:orange", "d", "-", 2.0),
     ]
 
-    x_pcts = [h * 100 for h in cache_rates]
+    # Evenly spaced categorical positions prevent 95% and 97% tick labels from colliding.
+    x_pos = list(range(len(cache_rates)))
+    x_labels = [f"{int(h * 100)}%" for h in cache_rates]
+
     for ax, (dataset, real_reuse) in zip(axes, datasets):
-        for key, label, color, marker in styles:
+        max_y = real_reuse
+        for key, label, color, marker, ls, lw in styles:
             rows = simulate_dataset(cost_rows, dataset, cache_rates, provider=key)
             xs, ys = [], []
-            for xp, r in zip(x_pcts, rows):
+            for xp, r in zip(x_pos, rows):
                 if r["break_even_nq"] is not None:
                     xs.append(xp)
                     ys.append(r["break_even_nq"])
-            ax.plot(xs, ys, marker=marker, linewidth=2, color=color, label=label)
+                    max_y = max(max_y, r["break_even_nq"])
+            ax.plot(xs, ys, marker=marker, linestyle=ls, linewidth=lw, color=color, label=label)
 
-        ax.axhline(real_reuse, color="black", linestyle="--", label=f"Real reuse ({real_reuse:.0f} Qs)")
-        ax.set_xlabel("Full-Context Prefix Cache hit rate (%)")
+        ax.axhline(real_reuse, color="black", linestyle=":", linewidth=1.5, label=f"Real reuse ({real_reuse:.0f} Qs)")
+        ax.set_xlabel("Full-Context Prefix Cache hit rate")
         ax.set_ylabel("Mem0 break-even N_q* (questions per store)")
-        ax.set_title(dataset)
-        ax.set_xticks(x_pcts)
+        ax.set_title(dataset, pad=10)
+        ax.set_xticks(x_pos)
+        ax.set_xticklabels(x_labels)
+        ax.set_ylim(-max_y * 0.04, max_y * 1.15)
         ax.grid(alpha=0.3)
-        ax.legend(fontsize=8)
+        ax.legend(loc="upper left", fontsize=8.5)
 
-    fig.suptitle("Prefix caching sensitivity across Anthropic, Google, and OpenAI pricing")
-    fig.tight_layout()
+    fig.suptitle("Prefix caching sensitivity across Anthropic, Google, and OpenAI pricing", y=0.98)
+    fig.tight_layout(rect=[0, 0, 1, 0.94])
     out_path = RESULTS_DIR / "prefix_cache_sensitivity.png"
     fig.savefig(out_path, dpi=150)
     plt.close(fig)
