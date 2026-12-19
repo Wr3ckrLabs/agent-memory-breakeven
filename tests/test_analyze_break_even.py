@@ -90,3 +90,32 @@ def test_real_results_shared_stores_and_offline_analysis():
     c_B_lme = abe.per_store_construction_cost(cost_rows, "mem0", "longmemeval_s", store_ids=lme_stores)
     _, n_lme = abe.break_even(c_B_lme, c_F_lme, c_S_lme)
     assert n_lme is not None and n_lme > abe.LONGMEMEVAL_REAL_QUESTIONS
+
+
+def test_flat_rag_comparator_and_token_breakeven():
+    """Verify Flat RAG comparator and token-based break-even on real logged data."""
+    cost_rows = abe.load_jsonl(abe.RESULTS_DIR / "cost_log.jsonl")
+
+    for dataset, expected_n_stores in [("locomo", 3), ("longmemeval_s", 5)]:
+        stores = abe.shared_store_ids(dataset)
+        assert len(stores) == expected_n_stores
+
+        c_B_usd = abe.per_store_construction_cost(cost_rows, "mem0", dataset, store_ids=stores)
+        c_B_tok = abe.per_store_construction_tokens(cost_rows, "mem0", dataset, store_ids=stores)
+        c_fc_usd = abe.avg_generation_cost(cost_rows, "full_context", dataset, store_ids=stores)
+        c_rag_usd = abe.avg_generation_cost(cost_rows, "flat_rag", dataset, store_ids=stores)
+        c_m0_usd = abe.avg_generation_cost(cost_rows, "mem0", dataset, store_ids=stores)
+
+        c_fc_tok = abe.avg_generation_tokens(cost_rows, "full_context", dataset, store_ids=stores)
+        c_rag_tok = abe.avg_generation_tokens(cost_rows, "flat_rag", dataset, store_ids=stores)
+        c_m0_tok = abe.avg_generation_tokens(cost_rows, "mem0", dataset, store_ids=stores)
+
+        _, n_vs_fc_usd = abe.break_even(c_B_usd, c_fc_usd, c_m0_usd)
+        _, n_vs_rag_usd = abe.break_even(c_B_usd, c_rag_usd, c_m0_usd)
+        _, n_vs_fc_tok = abe.break_even(c_B_tok, c_fc_tok, c_m0_tok)
+        _, n_vs_rag_tok = abe.break_even(c_B_tok, c_rag_tok, c_m0_tok)
+
+        # Flat RAG is cheaper per query than Full-Context, so Mem0 needs MORE questions to beat Flat RAG
+        assert n_vs_rag_usd > n_vs_fc_usd > 0
+        assert n_vs_rag_tok > n_vs_fc_tok > 0
+
