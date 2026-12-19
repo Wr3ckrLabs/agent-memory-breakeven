@@ -1,0 +1,7 @@
+# Optional dependencies only needed if re-running paid live API experiments
+-r requirements.txt
+anthropic>=0.40
+mem0ai>=0.1
+chromadb>=0.5
+sentence-transformers>=3.0
+numpy>=1.26

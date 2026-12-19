@@ -12,10 +12,10 @@ import json
 
 from anthropic import Anthropic
 
-from config import JUDGE_MODEL, RESULTS_DIR, THINKING_CONFIG
+from config import JUDGE_MODEL, RESULTS_DIR, THINKING_CONFIG, require_anthropic_api_key
 from cost_logger import Timer, log_call
 
-client = Anthropic()
+client = Anthropic(api_key=require_anthropic_api_key())
 
 SYSTEM_PROMPT = (
     "You are grading whether a candidate answer correctly answers a question, "

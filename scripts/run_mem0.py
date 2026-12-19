@@ -28,7 +28,7 @@ import random
 from anthropic import Anthropic
 from mem0 import Memory
 
-from config import MODEL, EMBED_MODEL, RESULTS_DIR, THINKING_CONFIG
+from config import MODEL, EMBED_MODEL, RESULTS_DIR, THINKING_CONFIG, require_anthropic_api_key
 from cost_logger import Timer, log_call
 
 random.seed(42)
@@ -55,7 +55,7 @@ CHROMA_PATH = str(RESULTS_DIR / "chroma_db_mem0")
 CONSTRUCTION_LOG_PATH = RESULTS_DIR / "mem0_construction_log.jsonl"
 ANSWERS_PATH = RESULTS_DIR / "answers_mem0.jsonl"
 
-client = Anthropic()
+client = Anthropic(api_key=require_anthropic_api_key())
 
 # --- transparent instrumentation ---
 # Patch at the class level so it catches every call through this class, ours and

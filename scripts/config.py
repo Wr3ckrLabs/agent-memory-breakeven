@@ -1,5 +1,8 @@
 """
-config.py - single source of model names, pricing, and paths for the break-even harness.
+config.py - single source of model names, pricing, and paths.
+
+Offline analysis and unit tests import this module without needing an API key.
+Live-run scripts call require_anthropic_api_key() before making paid calls.
 """
 import os
 from pathlib import Path
@@ -8,8 +11,17 @@ from dotenv import load_dotenv
 load_dotenv()
 
 ANTHROPIC_API_KEY = os.environ.get("ANTHROPIC_API_KEY")
-if not ANTHROPIC_API_KEY:
-    raise RuntimeError("ANTHROPIC_API_KEY not set. Add it to .env")
+
+
+def require_anthropic_api_key() -> str:
+    """Return ANTHROPIC_API_KEY or fail clearly when a live API script needs it."""
+    key = os.environ.get("ANTHROPIC_API_KEY")
+    if not key:
+        raise RuntimeError(
+            "ANTHROPIC_API_KEY is not set. Add it to .env only if you intend to run paid live API calls. "
+            "Offline analysis (scripts/analyze_break_even.py) and tests do not need an API key."
+        )
+    return key
 
 # Fixed backbone across every condition. This is the entire point of "same protocol":
 # Full-Context, Flat RAG, Mem0, and the accuracy judge all use this same model.
