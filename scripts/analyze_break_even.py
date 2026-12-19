@@ -267,27 +267,45 @@ def print_analysis(cost_rows, judgments, secondary_judgments=None):
     print("\n" + "=" * 72)
 
 
-def plot_cost_quality_frontier(cost_rows, judgments):
-    fig, axes = plt.subplots(1, 2, figsize=(12, 5))
+def _annotate_frontier_points(ax, points):
+    """Plot (cost, acc, system) points with smart left/right label placement so nothing clips."""
     colors = {"full_context": "tab:red", "flat_rag": "tab:blue", "mem0": "tab:green"}
+    if not points:
+        return
+    max_cost = max(p[0] for p in points)
+    for cost, acc, system in points:
+        ax.scatter(cost, acc, s=120, color=colors[system], zorder=3)
+        if cost == max_cost and len(points) > 1:
+            ax.annotate(system, (cost, acc), textcoords="offset points", xytext=(-8, 6), ha="right", fontsize=9)
+        else:
+            ax.annotate(system, (cost, acc), textcoords="offset points", xytext=(8, 6), ha="left", fontsize=9)
+    ax.set_xscale("log")
+    costs = [p[0] for p in points]
+    accs = [p[1] for p in points]
+    ax.set_xlim(min(costs) * 0.55, max(costs) * 2.2)
+    y_span = max(max(accs) - min(accs), 10.0)
+    ax.set_ylim(max(0, min(accs) - y_span * 0.18), min(100, max(accs) + y_span * 0.22))
+    ax.grid(alpha=0.3)
+
+
+def plot_cost_quality_frontier(cost_rows, judgments):
+    fig, axes = plt.subplots(1, 2, figsize=(12.5, 5.2))
 
     for ax, dataset in zip(axes, ["locomo", "longmemeval_s"]):
         stores = shared_store_ids(dataset)
+        points = []
         for system in ["full_context", "flat_rag", "mem0"]:
             c_S = avg_generation_cost(cost_rows, system, dataset, store_ids=stores)
             acc = accuracy(judgments, system, dataset, store_ids=stores)
-            if c_S is None or acc is None:
-                continue
-            ax.scatter(c_S, acc, s=120, color=colors[system], label=system)
-            ax.annotate(system, (c_S, acc), textcoords="offset points", xytext=(6, 6), fontsize=9)
+            if c_S is not None and acc is not None:
+                points.append((c_S, acc, system))
+        _annotate_frontier_points(ax, points)
         ax.set_xlabel("Per-query cost, generation only (USD, log scale)")
         ax.set_ylabel("LLM-judged accuracy (%)")
-        ax.set_title(f"{dataset} (n={len(stores)} stores)")
-        ax.set_xscale("log")
-        ax.grid(alpha=0.3)
+        ax.set_title(f"{dataset} (n={len(stores)} stores)", pad=10)
 
-    fig.suptitle("Cost-quality frontier (generation cost only)")
-    fig.tight_layout()
+    fig.suptitle("Cost-quality frontier (generation cost only)", y=0.98)
+    fig.tight_layout(rect=[0, 0, 1, 0.94])
     out_path = RESULTS_DIR / "cost_quality_frontier.png"
     fig.savefig(out_path, dpi=150)
     plt.close(fig)
@@ -295,31 +313,26 @@ def plot_cost_quality_frontier(cost_rows, judgments):
 
 
 def plot_total_cost_quality_frontier(cost_rows, judgments):
-    fig, axes = plt.subplots(1, 2, figsize=(12, 5))
-    colors = {"full_context": "tab:red", "flat_rag": "tab:blue", "mem0": "tab:green"}
+    fig, axes = plt.subplots(1, 2, figsize=(12.5, 5.2))
     dataset_reuse = [("locomo", LOCOMO_AVG_REAL_REUSE), ("longmemeval_s", LONGMEMEVAL_REAL_QUESTIONS)]
 
     for ax, (dataset, real_reuse) in zip(axes, dataset_reuse):
         stores = shared_store_ids(dataset)
+        points = []
         for system in ["full_context", "flat_rag", "mem0"]:
             c_S = avg_generation_cost(cost_rows, system, dataset, store_ids=stores)
-            if c_S is None:
+            acc = accuracy(judgments, system, dataset, store_ids=stores)
+            if c_S is None or acc is None:
                 continue
             c_B = per_store_construction_cost(cost_rows, system, dataset, store_ids=stores)
-            cost = c_B / real_reuse + c_S
-            acc = accuracy(judgments, system, dataset, store_ids=stores)
-            if acc is None:
-                continue
-            ax.scatter(cost, acc, s=120, color=colors[system], label=system)
-            ax.annotate(system, (cost, acc), textcoords="offset points", xytext=(6, 6), fontsize=9)
+            points.append((c_B / real_reuse + c_S, acc, system))
+        _annotate_frontier_points(ax, points)
         ax.set_xlabel("Total cost/query at real reuse (USD, log scale)")
         ax.set_ylabel("LLM-judged accuracy (%)")
-        ax.set_title(f"{dataset} (real reuse={real_reuse:.0f}, n={len(stores)} stores)")
-        ax.set_xscale("log")
-        ax.grid(alpha=0.3)
+        ax.set_title(f"{dataset} (real reuse={real_reuse:.0f}, n={len(stores)} stores)", pad=10)
 
-    fig.suptitle("Total cost-quality frontier at real reuse (build cost amortised)")
-    fig.tight_layout()
+    fig.suptitle("Total cost-quality frontier at real reuse (build cost amortised)", y=0.98)
+    fig.tight_layout(rect=[0, 0, 1, 0.94])
     out_path = RESULTS_DIR / "total_cost_quality_frontier.png"
     fig.savefig(out_path, dpi=150)
     plt.close(fig)
@@ -327,7 +340,7 @@ def plot_total_cost_quality_frontier(cost_rows, judgments):
 
 
 def plot_break_even_bars(cost_rows):
-    fig, axes = plt.subplots(1, 2, figsize=(12, 5))
+    fig, axes = plt.subplots(1, 2, figsize=(12.5, 5.2))
     dataset_reuse = [("locomo", LOCOMO_AVG_REAL_REUSE), ("longmemeval_s", LONGMEMEVAL_REAL_QUESTIONS)]
 
     for ax, (dataset, real_reuse) in zip(axes, dataset_reuse):
@@ -341,17 +354,27 @@ def plot_break_even_bars(cost_rows):
             values.append(n_q_star if n_q_star is not None else 0)
             labels.append(label + ("" if n_q_star is not None else "\n(no break-even)"))
 
-        bars = ax.bar(labels, values, color=["tab:green", "tab:orange"])
+        y_max = max(max(values), real_reuse)
+        y_top = y_max * 1.18
+        bars = ax.bar(labels, values, width=0.55, color=["tab:green", "tab:orange"])
         for bar, val in zip(bars, values):
-            ax.text(bar.get_x() + bar.get_width() / 2, val + 1.0, f"{val:.1f} Qs", ha="center", va="bottom", fontsize=9)
+            ax.text(
+                bar.get_x() + bar.get_width() / 2,
+                val + y_top * 0.02,
+                f"{val:.1f} Qs",
+                ha="center",
+                va="bottom",
+                fontsize=9,
+            )
         ax.axhline(real_reuse, color="black", linestyle="--", label=f"real reuse ({real_reuse:.0f} Qs)")
+        ax.set_ylim(0, y_top)
         ax.set_ylabel("Break-even N_q* (questions per store, USD)")
-        ax.set_title(f"{dataset} (n={len(stores)} stores)")
-        ax.legend()
+        ax.set_title(f"{dataset} (n={len(stores)} stores)", pad=10)
+        ax.legend(loc="upper left")
         ax.grid(alpha=0.3, axis="y")
 
-    fig.suptitle("Mem0 break-even reuse: vs Full-Context and vs Flat RAG")
-    fig.tight_layout()
+    fig.suptitle("Mem0 break-even reuse: vs Full-Context and vs Flat RAG", y=0.98)
+    fig.tight_layout(rect=[0, 0, 1, 0.94])
     out_path = RESULTS_DIR / "break_even_bars.png"
     fig.savefig(out_path, dpi=150)
     plt.close(fig)
