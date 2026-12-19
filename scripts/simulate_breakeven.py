@@ -53,7 +53,7 @@ PROVIDER_PRICING = {
         "cache_read": 1.25,    # 50% off ($1.25 / MTok)
     },
     "openai_modern": {
-        "label": "OpenAI GPT-5/6 Sol-class (95% cache off, 1.25x 30-min write)",
+        "label": "OpenAI 95%-discount tier (illustrative, 1.25x 30-min write)",
         "input": 2.00,
         "output": 10.00,
         "cache_write": 2.50,   # 1.25x 30-min TTL write
@@ -247,7 +247,7 @@ def plot_cache_sensitivity(cost_rows, cache_rates=DEFAULT_CACHE_RATES):
     styles = [
         ("anthropic", "Anthropic Claude Sonnet 5 (90% off)", "tab:blue", "o"),
         ("google", "Google Gemini 4 Neon (95% off)", "tab:green", "s"),
-        ("openai_modern", "OpenAI Sol-class (95% off)", "tab:purple", "^"),
+        ("openai_modern", "OpenAI 95%-discount tier (95% off)", "tab:purple", "^"),
         ("openai_gpt4o", "OpenAI GPT-4o (50% off)", "tab:orange", "d"),
     ]
 

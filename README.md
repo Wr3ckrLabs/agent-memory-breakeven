@@ -6,6 +6,16 @@ This repo is the maintenance-plane experiment from my MSc dissertation (*Memory 
 
 ---
 
+## The Short Answer
+
+Whether structured agent memory (`Mem0`) pays for itself is **not a property of the memory architecture—it depends on how many questions each built store serves, which baseline you compare against, and whether prefix caching is active**:
+
+- **Low reuse (1 question/store, `LongMemEval-S`):** **No.** Building Mem0 costs \$2.48 up front and needs 7.8 questions vs. Full-Context (or 41.7 vs. Flat RAG) to break even. Local `Flat RAG` is the cheapest option.
+- **High reuse, uncached (129 questions/store, `LoCoMo`):** **Yes.** Mem0 recovers its \$1.02 build cost after 22.0 questions vs. uncached `Full-Context` (5.9x margin) and 71.1 questions vs. `Flat RAG` (1.8x margin).
+- **High reuse with modern 90%–95% Prefix Caching:** **No—it flips back.** When questions arrive within the cache TTL window (95%–97% cache hit), cached `Full-Context` beats `Mem0` on **both cost and accuracy** across Anthropic, Google Gemini, and OpenAI's 95%-discount tier.
+
+---
+
 ## The Idea in Plain English
 
 Suppose someone hands you a **500-page textbook** and wants to ask questions about it. You have three options:
@@ -35,7 +45,7 @@ where $c_B$ is the up-front construction cost per store, $c_F$ is the baseline p
 
 All live runs used one fixed model (`claude-sonnet-5`: \$2/MTok input, \$10/MTok output) and one shared local embedder (`multi-qa-MiniLM-L6-cos-v1`) for both `Flat RAG` and `Mem0`. Every metric is reconciled **per store** over the exact intersection of stores run by all three systems (`n=3` LoCoMo conversations, `n=5` LongMemEval-S histories).
 
-To check self-grading bias (since Claude Sonnet 5 both generated and initially graded answers), all 195 answers were shuffled, anonymized (system labels and prior scores stripped), and re-graded offline by an independent cross-family judge (**Gemini 4 Neon**). The two judges agreed on **182 / 195 items (93.3%, Cohen's $\kappa = 0.853$)**, and every system ranking held under both judges.
+To check self-grading bias (since Claude Sonnet 5 both generated and initially graded answers), all 195 answers were shuffled, anonymized (system labels and prior scores stripped), and re-graded offline by an independent cross-family judge (**Gemini 4 Neon**). The two judges agreed on **182 / 195 items (93.3%, Cohen's $\kappa = 0.853$)**, and no system ranking reversed under either judge.
 
 ### 1. LoCoMo — High Reuse (129 questions/store, 60 graded Qs per system)
 
@@ -59,10 +69,12 @@ To check self-grading bias (since Claude Sonnet 5 both generated and initially g
 - **Mem0 vs. Full-Context (uncached):** $N_q^* = \mathbf{7.8}$ questions (USD) / **5.8** (tokens) — **not recovered** at 1 question.
 - **Mem0 vs. Flat RAG:** $N_q^* = \mathbf{41.7}$ questions (USD) / **30.6** (tokens) — **not recovered** at 1 question.
 
+**How sensitive are the uncached verdicts to the small sample?** On LoCoMo (`n=3`), Mem0's build cost (\$1.02) would have to be **5.9x higher (\$5.98)** before it stops paying off against uncached Full-Context; on LongMemEval-S (`n=5`), its build cost (\$2.48) would have to be **7.8x lower (\$0.32)** before it pays off at 1 question. Small sample size limits precision, not the direction of those two uncached verdicts.
+
 **Why USD break-even is ~35% higher than token break-even:** Mem0's construction step generates large volumes of output tokens (priced at 5x input tokens), whereas Full-Context is almost entirely input tokens. Token-only benchmarks systematically understate construction cost in real dollars.
 
 ![Mem0 break-even reuse vs Full-Context and vs Flat RAG](results/break_even_bars.png)
-*Mem0 break-even reuse ($N_q^*$) against both baselines compared to each benchmark's real reuse (dashed line).*
+*Mem0 break-even reuse against both baselines compared to each benchmark's real reuse (dashed line).*
 
 ![Total cost-quality frontier at real reuse](results/total_cost_quality_frontier.png)
 *Total cost per query (amortised build cost + query cost) vs. accuracy. On LongMemEval-S (1 Q/store), amortising the \$2.48 build cost moves Mem0 from cheapest to most expensive.*
@@ -91,13 +103,15 @@ Re-pricing the same measured input/output token counts under published rates for
 |---|---:|---:|---:|---:|---:|---|
 | Anthropic Claude Sonnet 5 | 90% (1.25x write) | 22.0 Qs | 196.7 Qs | \$1.04 | \$1.34 | Full-Context (cached) |
 | Google Gemini 4 Neon | 95% (no write fee) | 22.0 Qs | 351.5 Qs | \$1.10 | \$2.01 | Full-Context (cached) |
-| OpenAI GPT-5/6 Sol-class | 95% (1.25x write) | 22.0 Qs | 351.5 Qs | \$0.75 | \$1.34 | Full-Context (cached) |
+| OpenAI 95%-discount tier (illustrative) | 95% (1.25x write) | 22.0 Qs | 351.5 Qs | \$0.75 | \$1.34 | Full-Context (cached) |
 | OpenAI GPT-4o (legacy) | 50% (no write fee) | 20.6 Qs | 40.7 Qs | \$4.19 | \$1.57 | Mem0 |
+
+*Pricing reference pages checked December 2026: [Anthropic Pricing](https://docs.anthropic.com/en/docs/about-claude/pricing), [Google Gemini API Pricing](https://ai.google.dev/gemini-api/docs/pricing), and [OpenAI API Pricing](https://openai.com/api/pricing/). Rates evolve; `scripts/simulate_breakeven.py` accepts any custom pricing dict.*
 
 **Important caveat on cache TTL:** Prefix caches expire after a short idle window (typically 5–30 minutes unless refreshed or paid at higher extended-TTL rates). High hit rates therefore assume questions arrive in dense bursts within an active session; sparse queries spaced across days fall back toward the uncached 0% baseline.
 
 ![Prefix cache sensitivity across providers](results/prefix_cache_sensitivity.png)
-*Mem0 break-even $N_q^*$ as Full-Context prefix cache hit rate increases, across Anthropic, Google, and OpenAI published pricing.*
+*Mem0 break-even reuse as Full-Context prefix cache hit rate increases, across Anthropic, Google, and OpenAI pricing tiers.*
 
 ---
 
