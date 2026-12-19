@@ -37,6 +37,7 @@ ANSWER_FILES = {
     "mem0": RESULTS_DIR / "answers_mem0.jsonl",
 }
 MEM0_CONSTRUCTION_LOG = RESULTS_DIR / "mem0_construction_log.jsonl"
+GEMINI_JUDGMENTS_PATH = RESULTS_DIR / "judgments_gemini.jsonl"
 
 
 def load_jsonl(path):
@@ -183,7 +184,40 @@ def accuracy(judgments, system, dataset, store_ids=None):
     return correct / len(subset) * 100
 
 
-def print_analysis(cost_rows, judgments):
+def judge_agreement(primary_judgments, secondary_judgments):
+    """Compute exact agreement and Cohen's kappa between two judgment sets."""
+    key_fn = lambda r: (r["system"], r["dataset"], r["store_id"], r["question"])
+    sec_map = {key_fn(r): bool(r["correct"]) for r in secondary_judgments}
+
+    tp = fp = fn = tn = 0
+    for r in primary_judgments:
+        k = key_fn(r)
+        if k not in sec_map:
+            continue
+        a = bool(r["correct"])
+        b = sec_map[k]
+        if a and b:
+            tp += 1
+        elif a and not b:
+            fn += 1
+        elif not a and b:
+            fp += 1
+        else:
+            tn += 1
+
+    total = tp + fp + fn + tn
+    if total == 0:
+        return 0, 0, 0.0, 0.0
+    agree = tp + tn
+    p_o = agree / total
+    p_a = (tp + fn) / total
+    p_b = (tp + fp) / total
+    p_e = p_a * p_b + (1.0 - p_a) * (1.0 - p_b)
+    kappa = (p_o - p_e) / (1.0 - p_e) if p_e < 1.0 else 1.0
+    return agree, total, p_o * 100.0, kappa
+
+
+def print_analysis(cost_rows, judgments, secondary_judgments=None):
     print("=" * 72)
     print("BREAK-EVEN ANALYSIS (USD & Tokens, per-store reconciled on shared stores)")
     print("=" * 72)
@@ -200,11 +234,16 @@ def print_analysis(cost_rows, judgments):
         usd_b = {s: per_store_construction_cost(cost_rows, s, dataset, store_ids=stores) for s in ("full_context", "flat_rag", "mem0")}
         tok_b = {s: per_store_construction_tokens(cost_rows, s, dataset, store_ids=stores) for s in ("full_context", "flat_rag", "mem0")}
         accs = {s: accuracy(judgments, s, dataset, store_ids=stores) for s in ("full_context", "flat_rag", "mem0")}
+        accs_sec = (
+            {s: accuracy(secondary_judgments, s, dataset, store_ids=stores) for s in ("full_context", "flat_rag", "mem0")}
+            if secondary_judgments else None
+        )
 
         for s in ("full_context", "flat_rag", "mem0"):
+            sec_str = f" / Gemini {accs_sec[s]:.1f}%" if accs_sec and accs_sec[s] is not None else ""
             print(
                 f"  {s:13s} | build=${usd_b[s]:.2f} ({tok_b[s]/1000:6.1f}k tok) "
-                f"| query=${usd_q[s]:.5f} ({tok_q[s]/1000:5.1f}k tok) | acc={accs[s]:.1f}%"
+                f"| query=${usd_q[s]:.5f} ({tok_q[s]/1000:5.1f}k tok) | acc={accs[s]:.1f}%{sec_str}"
             )
 
         print("\n  Mem0 break-even N_q* by baseline comparator:")
@@ -219,6 +258,11 @@ def print_analysis(cost_rows, judgments):
                 f"    {base_label:16s} | USD: N_q*={n_usd_str} (r={r_usd*100:4.1f}%, {verdict_usd}) "
                 f"| Tokens: N_q*={n_tok_str} (r={r_tok*100:4.1f}%, {verdict_tok})"
             )
+
+    if secondary_judgments:
+        agree, total, pct, kappa = judge_agreement(judgments, secondary_judgments)
+        print(f"\nCross-family blind judge audit (Claude Sonnet 5 vs Gemini Neon):")
+        print(f"  Agreement: {agree}/{total} ({pct:.1f}%) | Cohen's kappa: {kappa:.3f}")
 
     print("\n" + "=" * 72)
 
@@ -317,8 +361,9 @@ def plot_break_even_bars(cost_rows):
 def main():
     cost_rows = load_jsonl(RESULTS_DIR / "cost_log.jsonl")
     judgments = load_jsonl(RESULTS_DIR / "judgments.jsonl")
+    gemini_judgments = load_jsonl(GEMINI_JUDGMENTS_PATH) if GEMINI_JUDGMENTS_PATH.exists() else None
 
-    print_analysis(cost_rows, judgments)
+    print_analysis(cost_rows, judgments, secondary_judgments=gemini_judgments)
     plot_cost_quality_frontier(cost_rows, judgments)
     plot_total_cost_quality_frontier(cost_rows, judgments)
     plot_break_even_bars(cost_rows)

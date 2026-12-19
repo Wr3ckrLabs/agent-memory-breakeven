@@ -160,6 +160,8 @@ def construct(path, dataset_name, already_done):
 def ask(question, user_id, dataset_name):
     hits = memory.search(question, filters={"user_id": user_id}, limit=TOP_K)
     hits_list = hits.get("results", []) if isinstance(hits, dict) else hits
+    # Defensive cap: some mem0ai versions ignore `limit` and return ~20 items.
+    hits_list = hits_list[:TOP_K]
     retrieved_text = "\n".join(f"- {h.get('memory', h)}" for h in hits_list)
 
     _current_context.update(phase="generation", dataset=dataset_name, store_id=user_id)

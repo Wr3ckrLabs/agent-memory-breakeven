@@ -119,3 +119,14 @@ def test_flat_rag_comparator_and_token_breakeven():
         assert n_vs_rag_usd > n_vs_fc_usd > 0
         assert n_vs_rag_tok > n_vs_fc_tok > 0
 
+
+def test_cross_family_blind_judge_agreement():
+    """Verify high inter-rater agreement between Claude Sonnet 5 and blind Gemini Neon audit."""
+    claude_j = abe.load_jsonl(abe.RESULTS_DIR / "judgments.jsonl")
+    gemini_j = abe.load_jsonl(abe.GEMINI_JUDGMENTS_PATH)
+    agree, total, pct, kappa = abe.judge_agreement(claude_j, gemini_j)
+    assert total == 195
+    assert pct > 90.0
+    assert kappa > 0.80
+
+
